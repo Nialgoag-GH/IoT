@@ -20,7 +20,7 @@ const unsigned long STABLE_TIME_MS = 5000UL;
 const unsigned long COOLDOWN_MS = 5000UL;
 const unsigned long CLEAR_TIME_MS = 1000UL;
 const unsigned long SAMPLE_INTERVAL_MS = 70UL;
-const unsigned long PAYMENT_TIMEOUT_MS = 60000UL;
+const unsigned long PAYMENT_TIMEOUT_MS = 180000UL;
 const unsigned long PAYMENT_POLL_INTERVAL_MS = 2000UL;
 const unsigned long BARRIER_OPEN_MS = 3000UL;
 const uint8_t BARRIER_CLOSED_ANGLE = 0;
@@ -418,7 +418,7 @@ bool passageIsPaid(long passageId) {
 bool waitForPayment(long passageId) {
   Serial.print("Esperando pago del paso #");
   Serial.print(passageId);
-  Serial.println(" (límite: 60 segundos).");
+  Serial.println(" (límite: 3 minutos).");
 
   const unsigned long startedMs = millis();
   while (millis() - startedMs < PAYMENT_TIMEOUT_MS) {
