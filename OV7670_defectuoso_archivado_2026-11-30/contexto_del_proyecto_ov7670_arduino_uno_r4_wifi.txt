@@ -1,0 +1,99 @@
+================================================================================
+CONTEXTO DEL PROYECTO: ARDUINO UNO R4 WIFI + CÁMARA VGA OV7670 (SIN FIFO)
+================================================================================
+
+1. RESUMEN DEL HARDWARE
+-----------------------
+- Placa: Arduino UNO R4 WiFi.
+  * Microcontrolador principal: Renesas RA4M1 (ARM Cortex-M4, 48 MHz).
+  * Lógica de los pines del encabezado (D0-D13, A0-A5): 5 V.
+  * Corriente máxima por pin GPIO: ~4 mA a 8 mA.
+  * Alimentación en pruebas: Por puerto USB-C (riel principal ~4.7 V).
+- Sensor: Cámara VGA OV7670 estándar de 18 pines (SIN chip FIFO AL422B).
+  * Lógica estricta de operación: 3.3 V.
+  * Dirección I2C/SCCB (7 bits): 0x21.
+  * Registros de identificación de fábrica: PID (0x0A) = 0x76, VER (0x0B) = 0x73.
+
+2. ADAPTACIÓN ELÉCTRICA IMPLEMENTADA (IMPORTANTE)
+-------------------------------------------------
+- NO se utiliza el conector Qwiic (Wire1). Se usan los pines estándar A4/A5 (Wire).
+- Bus I2C/SCCB (Opción A): Pull-ups externos de 4.7 kOhm conectados desde A4 (sda)
+  y A5 (scl) hacia 3.3 V. NO activar INPUT_PULLUP por software en A4/A5.
+- Reloj maestro (xlk): Pin D3 del Arduino pasa por un divisor de voltaje
+  (1 kOhm en serie + 2 kOhm a GND) para reducir 5 V a ~3.33 V antes de entrar a xlk.
+- Alimentación y estado: 3.3v y ret (RESET) conectados a 3.3 V; dgnd y pwdn a GND.
+
+3. MAPEO EXACTO DE PINES (ETIQUETAS FÍSICAS DE LA CÁMARA -> ARDUINO UNO R4 WIFI)
+--------------------------------------------------------------------------------
+[Alimentación y Control]
+- 3.3v  -> 3.3V (Arduino)
+- dgnd  -> GND  (Arduino)
+- ret   -> 3.3V (RESET activo en bajo; mantenido en alto)
+- pwdn  -> GND  (Power Down activo en alto; mantenido en bajo)
+
+[Configuración I2C / SCCB - Bus Wire]
+- sda   -> A4   (+ resistencia pull-up 4.7 kOhm a 3.3V)
+- scl   -> A5   (+ resistencia pull-up 4.7 kOhm a 3.3V)
+
+[Reloj Maestro]
+- xlk   -> D3   (vía divisor de voltaje 1 kOhm / 2 kOhm a 3.3V)
+
+[Sincronización (salidas 3.3V de cámara -> entradas del R4)]
+- vs    -> D2   (VSYNC - inicio de fotograma, soporta interrupción)
+- hs    -> D8   (HREF  - inicio de línea horizontal)
+- plk   -> D12  (PCLK  - reloj de píxel)
+
+[Bus Paralelo de Datos (salidas 3.3V de cámara -> entradas del R4)]
+- d0    -> A0
+- d1    -> A1
+- d2    -> A2
+- d3    -> A3
+- d4    -> D4
+- d5    -> D5
+- d6    -> D6
+- d7    -> D7
+
+Nota: D0 y D1 se mantienen libres para comunicación serial / depuración.
+
+4. REGLAS CRÍTICAS DE SOFTWARE PARA EL AGENTE
+---------------------------------------------
+1. NO USAR REGISTROS AVR: Esta placa NO es un Arduino UNO R3 (ATmega328P).
+   Evitar registros como PORTC, PORTD, PIND, DDRD, TCCR2A, OCR2A, etc.
+   Cualquier lectura rápida de pines debe usar los registros del Renesas RA4M1
+   (ej. R_PORTx->PIDR) o las APIs del núcleo ArduinoCore-renesas.
+2. GENERACIÓN DE XCLK: Usar la librería nativa "pwm.h" (clase PwmOut) del núcleo
+   Renesas para generar la señal de reloj de 8 MHz (50% duty cycle) en D3.
+   La cámara NO responde por I2C si XCLK no está activo previamente.
+3. BUS I2C: Usar siempre `Wire` (NO `Wire1`). Configurar `Wire.setClock(100000)`
+   para mayor estabilidad con las resistencias pull-up de 4.7 kOhm a 3.3 V.
+4. PROTOCOLO SCCB: Al leer registros de la OV7670, enviar siempre una condición
+   de STOP explícita (`Wire.endTransmission(true)`) antes de `Wire.requestFrom()`,
+   ya que el OV7670 no soporta Repeated Start estándar en todas las operaciones.
+5. ENTORNO VS CODE:
+   - Si el proyecto usa PlatformIO (.cpp), incluir `#include <Arduino.h>` al inicio.
+   - Si el proyecto usa Arduino CLI / extensión oficial (.ino), mantener formato sketch.
+   - USB serial configurado a 115200 baudios. El visor del computador ocupa
+     el puerto en exclusiva; cerrar el Monitor Serial mientras se usa.
+
+5. ESTADO ACTUAL Y OBJETIVO
+---------------------------
+- Comunicación SCCB confirmada anteriormente: PID (0x0A) = 0x76 y VER (0x0B) =
+  0x73 en la dirección 0x21.
+- Firmware y protocolo implementados para VGA 640x480, luminancia Y de YUV422 y
+  transmisión USB por líneas; el Arduino conserva solo una línea en RAM.
+- Cableado indicado por el usuario: HS -> D8, PLK -> D12, XCLK -> D3 mediante
+  divisor de 1 kOhm en serie y 2 kOhm a GND.
+- Para diagnosticar el rechazo inmediato de HREF, se quitó la comprobación de
+  HREF por cada byte; el firmware aún espera HREF al comienzo de cada línea y
+  comprueba timeouts de PCLK. Esto permite recibir un fotograma, pero no valida
+  que HREF permanezca activo durante los 1280 bytes de cada línea.
+- Última captura de prueba: VGA recibida en 33.9 s; mínimo 0, máximo 208,
+  media 0.4 y solo 1,380/307,200 píxeles no nulos. La imagen sigue siendo casi
+  negra y no es una captura válida. SCCB responde, pero esto no confirma la
+  integridad de HREF, PCLK ni D0-D7.
+- Visor del computador: ejecutar
+  `python3 serial_viewer.py --port /dev/ttyACM0`. La aplicación recibe la imagen,
+  ajusta el contraste y la muestra en `http://127.0.0.1:8765`.
+- El visor está actualmente abierto y ocupa `/dev/ttyACM0`; no abrir el Monitor
+  Serial simultáneamente. Próximo diagnóstico: medir HREF, PCLK, XCLK y D0-D7
+  durante una captura con analizador lógico u osciloscopio, conservando GND común.
